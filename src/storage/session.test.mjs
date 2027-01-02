@@ -22,10 +22,18 @@ function fakePostgrest() {
     const body = options.body ? JSON.parse(options.body) : null;
     let result = [];
     if (options.method === "POST") {
-      rows.set(body.id, body);
-      result = [body];
+      const duplicate = [...rows.values()].some(row => row.call_id === body.call_id);
+      if (query.get("on_conflict") === "call_id" && options.headers.Prefer.includes("resolution=ignore-duplicates") && duplicate) {
+        result = [];
+      } else {
+        rows.set(body.id, body);
+        result = [body];
+      }
     } else if (options.method === "GET") {
-      result = rows.has(id) ? [rows.get(id)] : [];
+      const callId = query.get("call_id")?.slice(3);
+      result = callId !== undefined
+        ? [...rows.values()].filter(row => row.call_id === callId)
+        : rows.has(id) ? [rows.get(id)] : [];
     } else if (options.method === "PATCH") {
       const row = rows.get(id);
       if (row && row.revision === Number(query.get("revision")?.slice(3))) {
@@ -58,7 +66,23 @@ for (const [name, makeStore] of [
     assert.equal((await store.read(second.id)).revision, 0);
     assert.deepEqual(await store.save("00000000-0000-0000-0000-000000000000", 0, state), { kind: "missing" });
   });
+
+  test(`${name} resumes one session for concurrent duplicate calls`, async () => {
+    const store = makeStore();
+    const [first, duplicate] = await Promise.all([store.create("call-a"), store.create("call-a")]);
+    assert.equal(first.id, duplicate.id);
+    await store.save(first.id, 0, state);
+    const resumed = await store.create("call-a");
+    assert.equal(resumed.id, first.id);
+    assert.equal(resumed.revision, 1);
+    assert.deepEqual(resumed.state, state);
+  });
 }
+
+test("serializing the Supabase adapter does not expose the key", () => {
+  const store = new SupabaseSessionStore("https://example.test", "secret-test-key", fakePostgrest());
+  assert.ok(!JSON.stringify(store).includes("secret-test-key"));
+});
 
 test("a new adapter reads persisted state from the same database", async () => {
   const database = fakePostgrest();

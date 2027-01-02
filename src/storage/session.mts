@@ -28,6 +28,7 @@ export type SaveResult =
 
 // Only confirmed story facts belong in state. Pending proposals stay in the runtime.
 export interface SessionStore {
+  // Repeated delivery of the same call ID resumes its existing session.
   create(callId: string): Promise<Session>;
   read(id: string): Promise<Session | null>;
   save(id: string, expectedRevision: number, state: SessionState): Promise<SaveResult>;
@@ -43,10 +44,14 @@ export function newSession(callId: string): Session {
 
 export class MemorySessionStore implements SessionStore {
   private readonly sessions = new Map<string, Session>();
+  private readonly sessionIdsByCall = new Map<string, string>();
 
   async create(callId: string): Promise<Session> {
+    const existingId = this.sessionIdsByCall.get(callId);
+    if (existingId) return structuredClone(this.sessions.get(existingId)!);
     const session = newSession(callId);
     this.sessions.set(session.id, structuredClone(session));
+    this.sessionIdsByCall.set(callId, session.id);
     return session;
   }
 
